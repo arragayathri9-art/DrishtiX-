@@ -10,9 +10,13 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
 
 # Core Dashboard & Visualization
-streamlit>=1.38.0
+streamlit>=1.51.0
 pandas>=2.2.0
 altair>=5.0.0
+
+# Real-time Browser Webcam Streaming (Cloud & Mobile)
+streamlit-webrtc>=0.60.0
+av>=12.0.0
 
 # Deep Learning (SSD-Lite MobileNetV3 Large)
 torch>=2.2.0

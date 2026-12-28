@@ -126,7 +126,7 @@ This repository is ready for **Streamlit Community Cloud** (`https://share.strea
 - `packages.txt` installs `libgl1` and `libglib2.0-0` for headless OpenCV on Linux.
 - `requirements.txt` uses lightweight CPU PyTorch wheels (`--extra-index-url https://download.pytorch.org/whl/cpu`) and `opencv-python-headless`.
 - `model/drishtix_final_model.pth` (~9.6 MB) is included in Git so the deployed app loads the real trained model immediately.
-- **Live Detection → Browser Camera (Cloud / Mobile)** uses `st.camera_input(...)` so visitors on phones or laptops can capture live frames directly in the browser.
+- **Live Detection → Live Browser Video** uses **`streamlit-webrtc` + PyAV** for continuous **real-time video webcam streaming** directly in desktop and mobile browsers (no snapshot-taking needed!).
 - **Voice Assistance** automatically falls back to the browser's **Web Speech API** (`window.speechSynthesis`) when offline `pyttsx3` isn't available on Linux cloud containers.
 - `.gitignore` excludes `.venv/`, `dataset/raw_images/`, and local `data/`.
 

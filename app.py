@@ -60,7 +60,15 @@ from drishtix.ui_components import (
     speak_in_browser,
     status_pill,
 )
-from drishtix.voice import VoiceAnnouncer, format_announcement
+from drishtix.voice import VoiceAnnouncer, compute_scene_signature, format_announcement
+from drishtix.webrtc_processor import (
+    DEFAULT_RTC_CONFIG,
+    WEBRTC_AVAILABLE,
+    WEBRTC_IMPORT_ERROR,
+    LiveDetectionState,
+    WebRtcMode,
+    webrtc_streamer,
+)
 
 # Page configuration (must be first Streamlit command)
 st.set_page_config(
@@ -474,11 +482,11 @@ def page_live_detection(detector: DrishtiXDetector, announcer: VoiceAnnouncer) -
     has_local_cam = True if platform.system() != "Linux" else Path("/dev/video0").exists()
     if has_local_cam:
         tab_cam, tab_browser, tab_img = st.tabs(
-            ["Live Webcam Feed", "Browser Camera (Cloud / Mobile)", "Test on Single Image"]
+            ["Live Webcam Feed", "Live Browser Video", "Test on Single Image"]
         )
     else:
         tab_browser, tab_img, tab_cam = st.tabs(
-            ["Browser Camera (Cloud / Mobile)", "Test on Single Image", "Local Webcam (Desktop Only)"]
+            ["Live Browser Video", "Test on Single Image", "Local Webcam (Desktop Only)"]
         )
 
     # ---- TAB 1: Live Webcam ----
@@ -486,9 +494,8 @@ def page_live_detection(detector: DrishtiXDetector, announcer: VoiceAnnouncer) -
         if not has_local_cam:
             st.info(
                 "This app is running on a **cloud server** with no physical webcam attached. "
-                "Use the **Browser Camera (Cloud / Mobile)** tab to capture frames directly "
-                "from your phone or laptop camera, or run `run_dashboard.bat` locally for "
-                "continuous OpenCV webcam streaming."
+                "Use the **Live Browser Video** tab for continuous real-time detection "
+                "using your laptop or phone camera."
             )
         ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1.0, 1.0, 1.4, 1.4])
         with ctrl1:
@@ -541,7 +548,7 @@ def page_live_detection(detector: DrishtiXDetector, announcer: VoiceAnnouncer) -
                     st.session_state["camera_running"] = False
                     st.session_state["camera_error"] = (
                         f"{cam_msg} On a deployed cloud app, use the "
-                        "**Browser Camera (Cloud / Mobile)** tab instead."
+                        "**Live Browser Video** tab instead."
                     )
                     st.rerun()
                 else:
@@ -645,72 +652,164 @@ def page_live_detection(detector: DrishtiXDetector, announcer: VoiceAnnouncer) -
                     f"Confidence threshold: `{settings['confidence_threshold']:.2f}`"
                 )
 
-    # ---- TAB 2: Browser Camera (Cloud / Mobile) ----
+    # ---- TAB 2: Real-Time Browser Video Stream (WebRTC — Cloud & Mobile) ----
     with tab_browser:
-        st.markdown(
-            "Works directly in any **desktop or mobile browser** — ideal when deployed to "
-            "**Streamlit Community Cloud**, where the server has no physical webcam."
-        )
-        cam_photo = st.camera_input("Capture frame from browser camera")
-        if cam_photo is not None:
-            cam_bytes = np.frombuffer(cam_photo.getvalue(), dtype=np.uint8)
-            cam_bgr = cv2.imdecode(cam_bytes, cv2.IMREAD_COLOR)
-            if cam_bgr is None:
-                st.error("Could not decode captured browser frame.")
-            elif not detector.loaded:
-                st.image(
-                    cv2.cvtColor(cam_bgr, cv2.COLOR_BGR2RGB),
-                    caption="Captured frame (waiting for drishtix_final_model.pth)",
-                    width="stretch",
+        if not WEBRTC_AVAILABLE or webrtc_streamer is None or WebRtcMode is None:
+            st.error(
+                "Real-time browser video streaming requires `streamlit-webrtc` and `av` "
+                f"({WEBRTC_IMPORT_ERROR}). Install them with `pip install streamlit-webrtc av`."
+            )
+        elif not detector.loaded:
+            st.warning(
+                "Model is not loaded yet — real-time browser detection is disabled until "
+                "`drishtix_final_model.pth` is available."
+            )
+        else:
+            st.caption(
+                "Continuous **real-time video detection** right in your browser (laptop or phone) "
+                "using WebRTC — no need to take photos. Click **START** and allow camera access."
+            )
+            wc1, wc2, wc3 = st.columns([1.5, 1.3, 1.1])
+            with wc1:
+                webrtc_conf = st.slider(
+                    "Confidence Threshold",
+                    min_value=0.10,
+                    max_value=0.95,
+                    value=float(settings["confidence_threshold"]),
+                    step=0.05,
+                    key="webrtc_conf_slider",
                 )
-                st.info("Model is not loaded yet — no fake predictions are displayed.")
-            else:
-                res = detector.predict(
-                    frame_bgr=cam_bgr,
-                    confidence_threshold=float(settings["confidence_threshold"]),
-                    show_zone_guides=bool(settings.get("show_zone_guides", True)),
+                if webrtc_conf != float(settings["confidence_threshold"]):
+                    settings["confidence_threshold"] = webrtc_conf
+                    save_settings(settings)
+            with wc2:
+                default_skip = 1 if detector.device == "cuda" else 2
+                skip_label = st.selectbox(
+                    "Processing Rate",
+                    options=[1, 2, 3],
+                    index=[1, 2, 3].index(default_skip),
+                    format_func=lambda n: "Every frame (best on GPU)" if n == 1 else f"Every {n} frames (smoother CPU)",
+                    key="webrtc_frame_skip",
                 )
-                if res.error:
-                    st.error(res.error)
-                else:
-                    v_msg, _ = _handle_detections(
-                        detections=res.detections,
-                        announcer=announcer,
-                        settings=settings,
-                        source="browser-camera",
-                        last_log_time_ref=[0.0],
-                        force_log=True,
-                    )
-                    if res.annotated_frame is not None:
-                        st.image(
-                            cv2.cvtColor(res.annotated_frame, cv2.COLOR_BGR2RGB),
-                            caption=f"Detected {len(res.detections)} objects ({res.inference_ms:.1f} ms)",
-                            width="stretch",
+            with wc3:
+                webrtc_voice = st.toggle(
+                    "Voice Alerts",
+                    value=bool(settings["voice_enabled"]),
+                    key="webrtc_voice_toggle",
+                )
+                if webrtc_voice != bool(settings["voice_enabled"]):
+                    settings["voice_enabled"] = webrtc_voice
+                    announcer.update_config(enabled=webrtc_voice)
+                    save_settings(settings)
+
+            if "webrtc_state" not in st.session_state:
+                st.session_state["webrtc_state"] = LiveDetectionState(detector)
+            webrtc_state: LiveDetectionState = st.session_state["webrtc_state"]
+            webrtc_state.detector = detector
+            webrtc_state.update_config(
+                confidence_threshold=webrtc_conf,
+                show_zone_guides=bool(settings.get("show_zone_guides", True)),
+                process_every_n=skip_label,
+            )
+
+            vid_col, tel_col = st.columns([1.65, 1.0])
+            with vid_col:
+                ctx = webrtc_streamer(
+                    key="drishtix-live-webrtc",
+                    mode=WebRtcMode.SENDRECV,
+                    rtc_configuration=DEFAULT_RTC_CONFIG,
+                    video_frame_callback=webrtc_state.process_frame,
+                    media_stream_constraints={
+                        "video": {"width": {"ideal": 640}, "height": {"ideal": 480}},
+                        "audio": False,
+                    },
+                    video_html_attrs={
+                        "autoPlay": True,
+                        "controls": False,
+                        "muted": True,
+                        "playsInline": True,
+                    },
+                    async_processing=True,
+                )
+
+            with tel_col:
+                is_playing = bool(ctx and ctx.state.playing)
+
+                @st.fragment(run_every="2s" if is_playing else None)
+                def _render_webrtc_telemetry() -> None:
+                    dets, ppl, inf_ms, err, upd_ts = webrtc_state.get_snapshot()
+                    if err:
+                        st.error(err)
+
+                    m1, m2 = st.columns(2)
+                    m1.metric("Objects", len(dets))
+                    m2.metric("People", ppl)
+                    m3, m4 = st.columns(2)
+                    m3.metric("Inference", f"{inf_ms:.0f} ms" if upd_ts > 0 else "—")
+                    m4.metric("Device", detector.device.upper())
+
+                    if not is_playing:
+                        render_html(
+                            '<div class="dx-panel">'
+                            '<div class="dx-panel-title">Ready to Stream</div>'
+                            '<div style="color:#A1A1AA;font-size:0.84rem;line-height:1.5;">'
+                            'Press <b>START</b> under the video frame to begin live object '
+                            'detection with <b>LEFT / CENTRE / RIGHT</b> zones.'
+                            '</div></div>'
                         )
-                    if res.detections:
-                        df = pd.DataFrame(
-                            [
-                                {
-                                    "Object": d["label"],
-                                    "Confidence": f"{d['confidence']*100:.1f}%",
-                                    "Position": d["position"],
-                                }
-                                for d in res.detections
-                            ]
-                        )
-                        st.dataframe(df, hide_index=True, width="stretch")
-                        if settings.get("voice_enabled") and not announcer.available:
-                            spoken = format_announcement(
-                                res.detections,
-                                announce_people_count=bool(settings.get("announce_people_count", True)),
-                                announce_positions=bool(settings.get("announce_positions", True)),
+                        return
+
+                    if dets:
+                        rows = [
+                            {
+                                "Object": d["label"],
+                                "Confidence": f"{d['confidence']*100:.1f}%",
+                                "Position": d["position"],
+                            }
+                            for d in dets
+                        ]
+                        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+                        # Log real detections (throttled per update timestamp)
+                        last_logged_ts = float(st.session_state.get("webrtc_last_logged_ts", 0.0))
+                        log_interval = float(settings.get("history_log_interval_sec", 2.0))
+                        if upd_ts > last_logged_ts and (upd_ts - last_logged_ts) >= log_interval:
+                            st.session_state["webrtc_last_logged_ts"] = upd_ts
+                            st.session_state["last_people_count"] = ppl
+                            st.session_state["last_frame_detections"] = dets
+                            log_detections(
+                                dets,
+                                source="webrtc-live",
+                                session_id=st.session_state.get("session_id"),
                             )
-                            speak_in_browser(spoken, int(settings.get("voice_rate", 165)))
-                            st.caption(f"Voice (browser): {spoken}")
-                        else:
-                            st.caption(f"Voice status: {v_msg}")
+
+                        # Voice alert with scene deduplication & cooldown
+                        if webrtc_voice:
+                            sig = compute_scene_signature(dets)
+                            last_sig = st.session_state.get("webrtc_last_sig", ())
+                            last_spoken_at = float(st.session_state.get("webrtc_last_spoken_at", 0.0))
+                            cooldown = float(settings.get("voice_cooldown_sec", 6.0))
+                            now = time.time()
+                            if sig != last_sig or (now - last_spoken_at) >= cooldown:
+                                spoken = format_announcement(
+                                    dets,
+                                    announce_people_count=bool(settings.get("announce_people_count", True)),
+                                    announce_positions=bool(settings.get("announce_positions", True)),
+                                )
+                                st.session_state["webrtc_last_sig"] = sig
+                                st.session_state["webrtc_last_spoken_at"] = now
+                                if announcer.available:
+                                    announcer.update_config(enabled=True, rate=int(settings.get("voice_rate", 165)))
+                                    announcer.speak(spoken)
+                                else:
+                                    speak_in_browser(spoken, int(settings.get("voice_rate", 165)))
+                                st.caption(f"Voice: {spoken}")
+                    elif upd_ts > 0:
+                        st.info("No objects above threshold in the latest frame.")
                     else:
-                        st.warning("No objects detected above current confidence threshold.")
+                        st.caption("Waiting for first video frame…")
+
+                _render_webrtc_telemetry()
 
     # ---- TAB 3: Single Image Inference ----
     with tab_img:
