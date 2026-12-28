@@ -126,7 +126,7 @@ This repository is ready for **Streamlit Community Cloud** (`https://share.strea
 - `packages.txt` installs `libgl1` and `libglib2.0-0` for headless OpenCV on Linux.
 - `requirements.txt` uses lightweight CPU PyTorch wheels (`--extra-index-url https://download.pytorch.org/whl/cpu`) and `opencv-python-headless`.
 - `model/drishtix_final_model.pth` (~9.6 MB) is included in Git so the deployed app loads the real trained model immediately.
-- **Live Detection → Live Browser Video** uses **`streamlit-webrtc` + PyAV** for continuous **real-time video webcam streaming** directly in desktop and mobile browsers (no snapshot-taking needed!).
+- **Live Detection → Live Browser Video** runs **`static/drishtix_final_model.onnx`** (~8.97 MB, exported from `drishtix_final_model.pth`) **100% inside the user's browser** using **ONNX Runtime Web (WebAssembly)** + `getUserMedia` + Canvas overlays + Web Speech API voice alerts. **Zero WebRTC, zero TURN server, zero cloud firewall issues, and video never leaves the device!**
 - **Voice Assistance** automatically falls back to the browser's **Web Speech API** (`window.speechSynthesis`) when offline `pyttsx3` isn't available on Linux cloud containers.
 - `.gitignore` excludes `.venv/`, `dataset/raw_images/`, and local `data/`.
 
@@ -135,18 +135,10 @@ This repository is ready for **Streamlit Community Cloud** (`https://share.strea
 2. Click **New app**, pick repository **`arragayathri9-art/DrishtiX-`**, branch **`main`**, main file **`app.py`**.
 3. Click **Deploy!**
 
-### Fixing WebRTC Live Video Behind Cloud Firewalls (TURN Server)
-Streamlit Community Cloud sits behind strict NAT/firewalls. If **Live Browser Video** works locally on `localhost` but hangs on *"Taking longer than usual"* or stays black after deploying, add a **free TURN server** (e.g., [Metered.ca OpenRelay](https://www.metered.ca/tools/openrelay/) or Twilio) under **Manage app → Settings → Secrets**:
-
-```toml
-[webrtc]
-turn_url = "turn:standard.relay.metered.ca:80"
-turn_username = "YOUR_USERNAME"
-turn_password = "YOUR_PASSWORD"
+To re-export the ONNX browser model after retraining `model/drishtix_final_model.pth`:
+```powershell
+.venv\Scripts\python.exe -m scripts.export_onnx
 ```
-
-*(Or use `metered_credentials_url = "https://<your-app>.metered.live/api/v1/turn/credentials?apiKey=YOUR_KEY"`.)*  
-DRISHTIX loads these automatically — never commit real credentials to Git!
 
 ---
 

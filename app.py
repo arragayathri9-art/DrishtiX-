@@ -60,15 +60,8 @@ from drishtix.ui_components import (
     speak_in_browser,
     status_pill,
 )
-from drishtix.voice import VoiceAnnouncer, compute_scene_signature, format_announcement
-from drishtix.webrtc_processor import (
-    WEBRTC_AVAILABLE,
-    WEBRTC_IMPORT_ERROR,
-    LiveDetectionState,
-    WebRtcMode,
-    get_rtc_configuration,
-    webrtc_streamer,
-)
+from drishtix.browser_detector import onnx_model_exists, render_browser_live_detector
+from drishtix.voice import VoiceAnnouncer, format_announcement
 
 # Page configuration (must be first Streamlit command)
 st.set_page_config(
@@ -652,172 +645,56 @@ def page_live_detection(detector: DrishtiXDetector, announcer: VoiceAnnouncer) -
                     f"Confidence threshold: `{settings['confidence_threshold']:.2f}`"
                 )
 
-    # ---- TAB 2: Real-Time Browser Video Stream (WebRTC — Cloud & Mobile) ----
+    # ---- TAB 2: Zero-TURN In-Browser Real-Time AI (ONNX Runtime Web) ----
     with tab_browser:
-        if not WEBRTC_AVAILABLE or webrtc_streamer is None or WebRtcMode is None:
+        if not onnx_model_exists():
             st.error(
-                "Real-time browser video streaming requires `streamlit-webrtc` and `av` "
-                f"({WEBRTC_IMPORT_ERROR}). Install them with `pip install streamlit-webrtc av`."
-            )
-        elif not detector.loaded:
-            st.warning(
-                "Model is not loaded yet — real-time browser detection is disabled until "
-                "`drishtix_final_model.pth` is available."
+                "Exported browser model `static/drishtix_final_model.onnx` was not found. "
+                "Run `.venv\\Scripts\\python.exe -m scripts.export_onnx` to generate it."
             )
         else:
-            st.caption(
-                "Continuous **real-time video detection** right in your browser (laptop or phone) "
-                "using WebRTC — no need to take photos. Click **START** and allow camera access."
-            )
-            wc1, wc2, wc3 = st.columns([1.5, 1.3, 1.1])
-            with wc1:
-                webrtc_conf = st.slider(
+            bc1, bc2, bc3 = st.columns([1.6, 1.1, 1.1])
+            with bc1:
+                browser_conf = st.slider(
                     "Confidence Threshold",
                     min_value=0.10,
                     max_value=0.95,
                     value=float(settings["confidence_threshold"]),
                     step=0.05,
-                    key="webrtc_conf_slider",
+                    key="browser_onnx_conf_slider",
                 )
-                if webrtc_conf != float(settings["confidence_threshold"]):
-                    settings["confidence_threshold"] = webrtc_conf
+                if browser_conf != float(settings["confidence_threshold"]):
+                    settings["confidence_threshold"] = browser_conf
                     save_settings(settings)
-            with wc2:
-                default_skip = 1 if detector.device == "cuda" else 2
-                skip_label = st.selectbox(
-                    "Processing Rate",
-                    options=[1, 2, 3],
-                    index=[1, 2, 3].index(default_skip),
-                    format_func=lambda n: "Every frame (best on GPU)" if n == 1 else f"Every {n} frames (smoother CPU)",
-                    key="webrtc_frame_skip",
-                )
-            with wc3:
-                webrtc_voice = st.toggle(
+            with bc2:
+                browser_voice = st.toggle(
                     "Voice Alerts",
                     value=bool(settings["voice_enabled"]),
-                    key="webrtc_voice_toggle",
+                    key="browser_onnx_voice_toggle",
                 )
-                if webrtc_voice != bool(settings["voice_enabled"]):
-                    settings["voice_enabled"] = webrtc_voice
-                    announcer.update_config(enabled=webrtc_voice)
+                if browser_voice != bool(settings["voice_enabled"]):
+                    settings["voice_enabled"] = browser_voice
+                    announcer.update_config(enabled=browser_voice)
+                    save_settings(settings)
+            with bc3:
+                browser_zones = st.toggle(
+                    "Zone Guides",
+                    value=bool(settings.get("show_zone_guides", True)),
+                    key="browser_onnx_zones_toggle",
+                )
+                if browser_zones != bool(settings.get("show_zone_guides", True)):
+                    settings["show_zone_guides"] = browser_zones
                     save_settings(settings)
 
-            if "webrtc_state" not in st.session_state:
-                st.session_state["webrtc_state"] = LiveDetectionState(detector)
-            webrtc_state: LiveDetectionState = st.session_state["webrtc_state"]
-            webrtc_state.detector = detector
-            webrtc_state.update_config(
-                confidence_threshold=webrtc_conf,
-                show_zone_guides=bool(settings.get("show_zone_guides", True)),
-                process_every_n=skip_label,
+            render_browser_live_detector(
+                confidence_threshold=browser_conf,
+                voice_enabled=browser_voice,
+                voice_rate_wpm=int(settings.get("voice_rate", 165)),
+                voice_cooldown_sec=float(settings.get("voice_cooldown_sec", 6.0)),
+                show_zone_guides=browser_zones,
+                announce_people_count=bool(settings.get("announce_people_count", True)),
+                announce_positions=bool(settings.get("announce_positions", True)),
             )
-
-            rtc_config, using_turn = get_rtc_configuration()
-            if not has_local_cam and not using_turn:
-                st.info(
-                    "Running on cloud without a **TURN relay server**. If the video gets stuck "
-                    "on *Taking longer than usual* or stays black, add free TURN credentials under "
-                    "**Manage app → Settings → Secrets** (see `README.md`)."
-                )
-
-            vid_col, tel_col = st.columns([1.65, 1.0])
-            with vid_col:
-                ctx = webrtc_streamer(
-                    key="drishtix-live-webrtc",
-                    mode=WebRtcMode.SENDRECV,
-                    rtc_configuration=rtc_config,
-                    video_frame_callback=webrtc_state.process_frame,
-                    media_stream_constraints={
-                        "video": {"width": {"ideal": 640}, "height": {"ideal": 480}},
-                        "audio": False,
-                    },
-                    video_html_attrs={
-                        "autoPlay": True,
-                        "controls": False,
-                        "muted": True,
-                        "playsInline": True,
-                    },
-                    async_processing=True,
-                )
-
-            with tel_col:
-                is_playing = bool(ctx and ctx.state.playing)
-
-                @st.fragment(run_every="2s" if is_playing else None)
-                def _render_webrtc_telemetry() -> None:
-                    dets, ppl, inf_ms, err, upd_ts = webrtc_state.get_snapshot()
-                    if err:
-                        st.error(err)
-
-                    m1, m2 = st.columns(2)
-                    m1.metric("Objects", len(dets))
-                    m2.metric("People", ppl)
-                    m3, m4 = st.columns(2)
-                    m3.metric("Inference", f"{inf_ms:.0f} ms" if upd_ts > 0 else "—")
-                    m4.metric("Device", detector.device.upper())
-
-                    if not is_playing:
-                        render_html(
-                            '<div class="dx-panel">'
-                            '<div class="dx-panel-title">Ready to Stream</div>'
-                            '<div style="color:#A1A1AA;font-size:0.84rem;line-height:1.5;">'
-                            'Press <b>START</b> under the video frame to begin live object '
-                            'detection with <b>LEFT / CENTRE / RIGHT</b> zones.'
-                            '</div></div>'
-                        )
-                        return
-
-                    if dets:
-                        rows = [
-                            {
-                                "Object": d["label"],
-                                "Confidence": f"{d['confidence']*100:.1f}%",
-                                "Position": d["position"],
-                            }
-                            for d in dets
-                        ]
-                        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-
-                        # Log real detections (throttled per update timestamp)
-                        last_logged_ts = float(st.session_state.get("webrtc_last_logged_ts", 0.0))
-                        log_interval = float(settings.get("history_log_interval_sec", 2.0))
-                        if upd_ts > last_logged_ts and (upd_ts - last_logged_ts) >= log_interval:
-                            st.session_state["webrtc_last_logged_ts"] = upd_ts
-                            st.session_state["last_people_count"] = ppl
-                            st.session_state["last_frame_detections"] = dets
-                            log_detections(
-                                dets,
-                                source="webrtc-live",
-                                session_id=st.session_state.get("session_id"),
-                            )
-
-                        # Voice alert with scene deduplication & cooldown
-                        if webrtc_voice:
-                            sig = compute_scene_signature(dets)
-                            last_sig = st.session_state.get("webrtc_last_sig", ())
-                            last_spoken_at = float(st.session_state.get("webrtc_last_spoken_at", 0.0))
-                            cooldown = float(settings.get("voice_cooldown_sec", 6.0))
-                            now = time.time()
-                            if sig != last_sig or (now - last_spoken_at) >= cooldown:
-                                spoken = format_announcement(
-                                    dets,
-                                    announce_people_count=bool(settings.get("announce_people_count", True)),
-                                    announce_positions=bool(settings.get("announce_positions", True)),
-                                )
-                                st.session_state["webrtc_last_sig"] = sig
-                                st.session_state["webrtc_last_spoken_at"] = now
-                                if announcer.available:
-                                    announcer.update_config(enabled=True, rate=int(settings.get("voice_rate", 165)))
-                                    announcer.speak(spoken)
-                                else:
-                                    speak_in_browser(spoken, int(settings.get("voice_rate", 165)))
-                                st.caption(f"Voice: {spoken}")
-                    elif upd_ts > 0:
-                        st.info("No objects above threshold in the latest frame.")
-                    else:
-                        st.caption("Waiting for first video frame…")
-
-                _render_webrtc_telemetry()
 
     # ---- TAB 3: Single Image Inference ----
     with tab_img:
