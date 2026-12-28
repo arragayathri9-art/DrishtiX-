@@ -6,6 +6,7 @@ MobileNetV3 Large PyTorch object detection pipeline.
 
 from __future__ import annotations
 
+import platform
 import time
 import uuid
 from datetime import datetime
@@ -169,7 +170,10 @@ def render_sidebar(detector: DrishtiXDetector, announcer: VoiceAnnouncer) -> str
 
         st.markdown("<div style='height:0.35rem'></div>", unsafe_allow_html=True)
         if not announcer.available:
-            st.markdown(status_pill("TTS Unavailable", "err"), unsafe_allow_html=True)
+            if st.session_state["settings"].get("voice_enabled"):
+                st.markdown(status_pill("Browser Voice Ready", "ok"), unsafe_allow_html=True)
+            else:
+                st.markdown(status_pill("Voice Muted", "info"), unsafe_allow_html=True)
         elif st.session_state["settings"].get("voice_enabled"):
             st.markdown(status_pill("Voice Active", "ok"), unsafe_allow_html=True)
         else:
@@ -222,8 +226,8 @@ def page_home(detector: DrishtiXDetector, announcer: VoiceAnnouncer) -> None:
         status_pill("pyttsx3 Enabled", "ok")
         if announcer.available and settings["voice_enabled"]
         else status_pill("Voice Muted", "info")
-        if announcer.available
-        else status_pill("pyttsx3 Missing", "err")
+        if announcer.available or not settings["voice_enabled"]
+        else status_pill("Browser Voice Ready", "ok")
     )
     cam_pill = (
         status_pill("Camera Active", "ok")
@@ -467,21 +471,36 @@ def page_live_detection(detector: DrishtiXDetector, announcer: VoiceAnnouncer) -
     if detector.checkpoint_warning:
         st.info(detector.checkpoint_warning)
 
-    tab_cam, tab_browser, tab_img = st.tabs(
-        ["Live Webcam Feed", "Browser Camera (Cloud / Mobile)", "Test on Single Image"]
-    )
+    has_local_cam = True if platform.system() != "Linux" else Path("/dev/video0").exists()
+    if has_local_cam:
+        tab_cam, tab_browser, tab_img = st.tabs(
+            ["Live Webcam Feed", "Browser Camera (Cloud / Mobile)", "Test on Single Image"]
+        )
+    else:
+        tab_browser, tab_img, tab_cam = st.tabs(
+            ["Browser Camera (Cloud / Mobile)", "Test on Single Image", "Local Webcam (Desktop Only)"]
+        )
 
     # ---- TAB 1: Live Webcam ----
     with tab_cam:
+        if not has_local_cam:
+            st.info(
+                "This app is running on a **cloud server** with no physical webcam attached. "
+                "Use the **Browser Camera (Cloud / Mobile)** tab to capture frames directly "
+                "from your phone or laptop camera, or run `run_dashboard.bat` locally for "
+                "continuous OpenCV webcam streaming."
+            )
         ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1.0, 1.0, 1.4, 1.4])
         with ctrl1:
             start_disabled = (not detector.loaded) or st.session_state["camera_running"]
             if st.button("Start Webcam", type="primary", disabled=start_disabled, width="stretch"):
                 st.session_state["camera_running"] = True
+                st.session_state.pop("camera_error", None)
                 st.rerun()
         with ctrl2:
             if st.button("Stop Webcam", disabled=not st.session_state["camera_running"], width="stretch"):
                 st.session_state["camera_running"] = False
+                st.session_state.pop("camera_error", None)
                 st.rerun()
         with ctrl3:
             conf_live = st.slider(
@@ -520,7 +539,11 @@ def page_live_detection(detector: DrishtiXDetector, announcer: VoiceAnnouncer) -
                 ok, cam_msg = stream.open()
                 if not ok:
                     st.session_state["camera_running"] = False
-                    frame_placeholder.error(cam_msg)
+                    st.session_state["camera_error"] = (
+                        f"{cam_msg} On a deployed cloud app, use the "
+                        "**Browser Camera (Cloud / Mobile)** tab instead."
+                    )
+                    st.rerun()
                 else:
                     last_log_ref = [0.0]
                     try:
@@ -593,17 +616,20 @@ def page_live_detection(detector: DrishtiXDetector, announcer: VoiceAnnouncer) -
                     finally:
                         stream.release()
         else:
-            frame_placeholder.markdown(
-                '<div class="dx-panel" style="min-height:320px;display:flex;flex-direction:column;'
-                'align-items:center;justify-content:center;text-align:center;">'
-                '<div style="font-size:2.4rem;margin-bottom:0.4rem;">📷</div>'
-                '<div class="dx-panel-title" style="font-size:1.08rem;">Webcam Feed Standby</div>'
-                '<div style="color:#94A3B8;font-size:0.87rem;max-width:420px;line-height:1.5;">'
-                'Click <b>Start Webcam</b> once your trained model (<code>drishtix_final_model.pth</code>) '
-                'is loaded. Bounding boxes, confidence percentages, and LEFT / CENTRE / RIGHT '
-                'positions will stream live here.</div></div>',
-                unsafe_allow_html=True,
-            )
+            if st.session_state.get("camera_error"):
+                frame_placeholder.error(st.session_state["camera_error"])
+            else:
+                frame_placeholder.markdown(
+                    '<div class="dx-panel" style="min-height:320px;display:flex;flex-direction:column;'
+                    'align-items:center;justify-content:center;text-align:center;">'
+                    '<div style="font-size:2.4rem;margin-bottom:0.4rem;">📷</div>'
+                    '<div class="dx-panel-title" style="font-size:1.08rem;">Webcam Feed Standby</div>'
+                    '<div style="color:#94A3B8;font-size:0.87rem;max-width:420px;line-height:1.5;">'
+                    'Click <b>Start Webcam</b> once your trained model (<code>drishtix_final_model.pth</code>) '
+                    'is loaded. Bounding boxes, confidence percentages, and LEFT / CENTRE / RIGHT '
+                    'positions will stream live here.</div></div>',
+                    unsafe_allow_html=True,
+                )
             with telemetry_placeholder.container():
                 render_html(
                     '<div class="dx-panel">'

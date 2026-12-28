@@ -149,8 +149,8 @@ section[data-testid="stSidebar"] .stRadio label:hover p {
 }
 /* Hide native radio circles cleanly across Streamlit versions */
 section[data-testid="stSidebar"] [data-testid="stRadio"] input[type="radio"],
-section[data-testid="stSidebar"] .stRadio label[data-baseweb="radio"] > div:first-child,
-section[data-testid="stSidebar"] .stRadio label > div:first-child:has(input) {
+section[data-testid="stSidebar"] [data-testid="stRadio"] label > div:not(:has([data-testid="stMarkdownContainer"])),
+section[data-testid="stSidebar"] [data-testid="stRadio"] svg {
   display: none !important;
 }
 section[data-testid="stSidebar"] .stRadio label:has(input:checked) {
