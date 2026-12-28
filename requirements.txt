@@ -1,0 +1,28 @@
+# DRISHTIX Web Dashboard Dependencies
+# -----------------------------------
+# Cloud / Streamlit Community Cloud: installs lightweight CPU PyTorch wheels
+# and headless OpenCV cleanly on Linux.
+#
+# Local NVIDIA GPU (Windows): keep your existing CUDA `.venv`, and install
+# dashboard extras via:
+#   .venv\Scripts\python.exe -m pip install streamlit pandas altair pyttsx3 pywin32
+
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# Core Dashboard & Visualization
+streamlit>=1.38.0
+pandas>=2.2.0
+altair>=5.0.0
+
+# Deep Learning (SSD-Lite MobileNetV3 Large)
+torch>=2.2.0
+torchvision>=0.17.0
+
+# Computer Vision & Image Handling
+opencv-python-headless>=4.9.0
+numpy>=1.26.0
+Pillow>=10.0.0
+
+# Offline Text-to-Speech (local Windows / desktop environments)
+pyttsx3>=2.90; sys_platform == "win32"
+pywin32>=306; sys_platform == "win32"

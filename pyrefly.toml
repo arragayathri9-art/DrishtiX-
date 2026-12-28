@@ -1,0 +1,4 @@
+# Pyrefly configuration — points static analysis at the project's CUDA .venv
+python-interpreter-path = ".venv/Scripts/python.exe"
+python-version = "3.12"
+search-path = ["."]

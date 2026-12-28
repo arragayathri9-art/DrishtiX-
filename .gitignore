@@ -1,0 +1,28 @@
+# Python & virtual environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Local IDE / editor config
+.vscode/
+.idea/
+*.swp
+
+# Raw dataset & local annotations (too large / private for Git repo)
+# Keep model/drishtix_final_model.pth (~9.6 MB) tracked for deployment!
+dataset/raw_images/
+dataset/annotations/
+dataset/processed/
+
+# Runtime SQLite history & local user preferences
+data/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
