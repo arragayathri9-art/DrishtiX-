@@ -62,11 +62,11 @@ from drishtix.ui_components import (
 )
 from drishtix.voice import VoiceAnnouncer, compute_scene_signature, format_announcement
 from drishtix.webrtc_processor import (
-    DEFAULT_RTC_CONFIG,
     WEBRTC_AVAILABLE,
     WEBRTC_IMPORT_ERROR,
     LiveDetectionState,
     WebRtcMode,
+    get_rtc_configuration,
     webrtc_streamer,
 )
 
@@ -712,12 +712,20 @@ def page_live_detection(detector: DrishtiXDetector, announcer: VoiceAnnouncer) -
                 process_every_n=skip_label,
             )
 
+            rtc_config, using_turn = get_rtc_configuration()
+            if not has_local_cam and not using_turn:
+                st.info(
+                    "Running on cloud without a **TURN relay server**. If the video gets stuck "
+                    "on *Taking longer than usual* or stays black, add free TURN credentials under "
+                    "**Manage app → Settings → Secrets** (see `README.md`)."
+                )
+
             vid_col, tel_col = st.columns([1.65, 1.0])
             with vid_col:
                 ctx = webrtc_streamer(
                     key="drishtix-live-webrtc",
                     mode=WebRtcMode.SENDRECV,
-                    rtc_configuration=DEFAULT_RTC_CONFIG,
+                    rtc_configuration=rtc_config,
                     video_frame_callback=webrtc_state.process_frame,
                     media_stream_constraints={
                         "video": {"width": {"ideal": 640}, "height": {"ideal": 480}},

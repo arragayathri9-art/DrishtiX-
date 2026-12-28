@@ -48,8 +48,69 @@ DEFAULT_RTC_CONFIG: dict[str, Any] = {
     "iceServers": [
         {"urls": ["stun:stun.l.google.com:19302"]},
         {"urls": ["stun:stun1.l.google.com:19302"]},
+        {"urls": ["stun:stun.cloudflare.com:3478"]},
     ]
 }
+
+
+def get_rtc_configuration() -> tuple[dict[str, Any], bool]:
+    """Build WebRTC ICE config using TURN credentials from Streamlit Secrets when available.
+
+    Returns (rtc_config, using_turn). Never hardcodes private credentials.
+    """
+    ice_servers: list[dict[str, Any]] = [
+        {"urls": ["stun:stun.l.google.com:19302"]},
+        {"urls": ["stun:stun1.l.google.com:19302"]},
+        {"urls": ["stun:stun.cloudflare.com:3478"]},
+    ]
+    using_turn = False
+
+    try:
+        import streamlit as st
+
+        if "webrtc" in st.secrets:
+            sec = st.secrets["webrtc"]
+            # Format A: explicit list of ICE server dicts under [webrtc].ice_servers
+            if "ice_servers" in sec:
+                custom = [dict(s) for s in sec["ice_servers"]]
+                if custom:
+                    ice_servers = custom
+                    using_turn = any(
+                        "turn:" in str(u).lower() or "turns:" in str(u).lower()
+                        for s in custom
+                        for u in (
+                            s.get("urls", [])
+                            if isinstance(s.get("urls"), list)
+                            else [s.get("urls", "")]
+                        )
+                    )
+            # Format B: single TURN server fields under [webrtc]
+            elif "turn_url" in sec and "turn_username" in sec and "turn_password" in sec:
+                turn_urls = sec["turn_url"]
+                if isinstance(turn_urls, str):
+                    turn_urls = [turn_urls]
+                ice_servers.append(
+                    {
+                        "urls": list(turn_urls),
+                        "username": str(sec["turn_username"]),
+                        "credential": str(sec["turn_password"]),
+                    }
+                )
+                using_turn = True
+            # Format C: Metered.ca API credentials URL (e.g., https://<app>.metered.live/api/v1/turn/credentials?apiKey=...)
+            elif "metered_credentials_url" in sec:
+                import json
+                from urllib.request import urlopen
+
+                with urlopen(str(sec["metered_credentials_url"]), timeout=5) as resp:
+                    fetched = json.loads(resp.read().decode("utf-8"))
+                if isinstance(fetched, list) and fetched:
+                    ice_servers = fetched
+                    using_turn = True
+    except Exception:
+        pass
+
+    return {"iceServers": ice_servers}, using_turn
 
 
 class LiveDetectionState:

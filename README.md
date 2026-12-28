@@ -135,6 +135,19 @@ This repository is ready for **Streamlit Community Cloud** (`https://share.strea
 2. Click **New app**, pick repository **`arragayathri9-art/DrishtiX-`**, branch **`main`**, main file **`app.py`**.
 3. Click **Deploy!**
 
+### Fixing WebRTC Live Video Behind Cloud Firewalls (TURN Server)
+Streamlit Community Cloud sits behind strict NAT/firewalls. If **Live Browser Video** works locally on `localhost` but hangs on *"Taking longer than usual"* or stays black after deploying, add a **free TURN server** (e.g., [Metered.ca OpenRelay](https://www.metered.ca/tools/openrelay/) or Twilio) under **Manage app → Settings → Secrets**:
+
+```toml
+[webrtc]
+turn_url = "turn:standard.relay.metered.ca:80"
+turn_username = "YOUR_USERNAME"
+turn_password = "YOUR_PASSWORD"
+```
+
+*(Or use `metered_credentials_url = "https://<your-app>.metered.live/api/v1/turn/credentials?apiKey=YOUR_KEY"`.)*  
+DRISHTIX loads these automatically — never commit real credentials to Git!
+
 ---
 
 ## Troubleshooting
